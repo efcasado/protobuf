@@ -111,17 +111,11 @@ defmodule Protobuf.Encoder do
 
   defp sized(iodata), do: {iodata, IO.iodata_length(iodata)}
 
-  # Reached from the interpreted path, whose callers have already applied the
-  # transform module (if any) for this message.
+  # The interpreter encodes nested messages itself. Handing them back to their
+  # generated encoders would replay a failure again at every level, doubling the
+  # time with each one.
   defp do_encode_to_iodata(%mod{} = struct) do
-    if mod.transform_module() do
-      encode_with_message_props(struct, mod.__message_props__())
-    else
-      case mod.__encode_sized__(struct) do
-        {iodata, _size} -> iodata
-        :skip -> []
-      end
-    end
+    encode_with_message_props(struct, mod.__message_props__())
   end
 
   defp encode_with_message_props(

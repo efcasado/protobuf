@@ -64,6 +64,18 @@ defmodule Protobuf.DSL.EncoderTest do
     end
   end
 
+  test "encoding an invalid value does not take twice as long for each level it is nested in" do
+    message = Enum.reduce(1..60, %Link{value: "invalid"}, fn _, child -> %Link{child: child} end)
+
+    task = Task.async(fn -> catch_error(Link.encode(message)) end)
+
+    assert {:ok, %Protobuf.EncodeError{message: message}} =
+             Task.yield(task, 5_000) || Task.shutdown(task, :brutal_kill)
+
+    assert message =~ "TestMsg.Link#child: "
+    assert message =~ "TestMsg.Link#value: "
+  end
+
   describe "__encode_entry_sized__/2" do
     test "encodes a map entry exactly like the entry message itself" do
       for {key, value} <- [{"", 0}, {"key", 1}, {"key", -1}] do
