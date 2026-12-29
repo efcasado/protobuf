@@ -190,16 +190,14 @@ defmodule Protobuf.Wire.Varint do
   # One clause per encoded length, so that each varint is built as a single
   # small binary in one bit-syntax instruction.
   @spec encode(integer) :: binary
-  def encode(n) when n >= 1 <<< 64 or n < -(1 <<< 63) do
-    raise ArgumentError, "varint-encodable integers must fit in 64 bits, got: #{n}"
-  end
+  # The limits of 64 bits are big integers, which are slow to compare with, so they come last.
+  def encode(n) when n in 0..127, do: <<n>>
 
   def encode(n) when n < 0 do
+    if n < -(1 <<< 63), do: raise_out_of_range(n)
     <<n::64-unsigned-native>> = <<n::64-signed-native>>
     encode(n)
   end
-
-  def encode(n) when n < 1 <<< 7, do: <<n>>
 
   def encode(n) when n < 1 <<< 14, do: <<1::1, n::7, bsr(n, 7)>>
 
@@ -231,9 +229,15 @@ defmodule Protobuf.Wire.Varint do
       <<1::1, n::7, 1::1, bsr(n, 7)::7, 1::1, bsr(n, 14)::7, 1::1, bsr(n, 21)::7, 1::1,
         bsr(n, 28)::7, 1::1, bsr(n, 35)::7, 1::1, bsr(n, 42)::7, 1::1, bsr(n, 49)::7, bsr(n, 56)>>
 
-  def encode(n),
+  def encode(n) when n < 1 <<< 64,
     do:
       <<1::1, n::7, 1::1, bsr(n, 7)::7, 1::1, bsr(n, 14)::7, 1::1, bsr(n, 21)::7, 1::1,
         bsr(n, 28)::7, 1::1, bsr(n, 35)::7, 1::1, bsr(n, 42)::7, 1::1, bsr(n, 49)::7, 1::1,
         bsr(n, 56)::7, bsr(n, 63)>>
+
+  def encode(n), do: raise_out_of_range(n)
+
+  defp raise_out_of_range(n) do
+    raise ArgumentError, "varint-encodable integers must fit in 64 bits, got: #{n}"
+  end
 end
