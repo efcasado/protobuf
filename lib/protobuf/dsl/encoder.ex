@@ -46,6 +46,7 @@ defmodule Protobuf.DSL.Encoder do
 
   def quoted_encode_functions(%MessageProps{} = props, nil) do
     block([
+      quote(do: @dialyzer(:no_improper_lists)),
       quoted_no_warn_undefined(props),
       quoted_message_encoder(props),
       quoted_entry_encoder(props)
