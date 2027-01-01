@@ -221,8 +221,12 @@ defmodule Protobuf.Encoder do
   # Slow path of the generated encoders, for types not worth specializing for
   # (which may not even be supported by Protobuf.Wire).
   @doc false
-  @spec encode_wire(Wire.proto_type(), term()) :: iodata()
-  def encode_wire(type, value), do: Wire.encode(type, value)
+  @spec emit_wire(Wire.proto_type(), binary(), term(), {iodata(), non_neg_integer()}) ::
+          {iodata(), non_neg_integer()}
+  def emit_wire(type, key, value, {io, size}) do
+    encoded = Wire.encode(type, value)
+    {[io, key | encoded], size + byte_size(key) + IO.iodata_length(encoded)}
+  end
 
   # Packed elements are appended to the field's payload binary, so the
   # generated encoders need each one as a binary rather than as iodata.

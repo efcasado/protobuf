@@ -17,6 +17,23 @@ defmodule Protobuf.DSL.EncoderTest do
     WithTransformModule
   }
 
+  defmodule Large do
+    use Protobuf, syntax: :proto3
+
+    oneof :first, 0
+    oneof :last, 1
+
+    field :a, 1, type: :int32, oneof: 0
+    field :b, 2, type: :string, oneof: 0
+
+    for number <- 3..70 do
+      field :"field_#{number}", number, type: :int32
+    end
+
+    field :y, 71, type: :int32, oneof: 1
+    field :z, 72, type: :string, oneof: 1
+  end
+
   # Encoding of every field kind is covered by Protobuf.EncoderTest. What is
   # specific to the generated encoders is the {iodata, byte_size} pair they
   # return: parents write their length prefix from that size instead of walking
@@ -41,6 +58,24 @@ defmodule Protobuf.DSL.EncoderTest do
 
       assert IO.iodata_to_binary(iodata) == <<8, 0, 8, 1>>
       assert size == IO.iodata_length(iodata)
+    end
+
+    test "encodes the fields of a large message in order" do
+      numbers = for number <- 3..70, do: {:"field_#{number}", number}
+      message = struct!(Large, [first: {:b, "b"}, last: {:y, 0}] ++ numbers)
+
+      fields = for number <- 3..70, do: [Protobuf.Wire.Varint.encode(number * 8), number]
+
+      expected =
+        IO.iodata_to_binary([<<18, 1, "b">>, fields, Protobuf.Wire.Varint.encode(71 * 8), 0])
+
+      assert {iodata, size} = Large.__encode_sized__(message)
+      assert IO.iodata_to_binary(iodata) == expected
+      assert size == byte_size(expected)
+      assert Large.decode(expected) == message
+
+      assert Protobuf.encode(Map.delete(message, :field_70)) ==
+               Protobuf.encode(%{message | field_70: 0})
     end
 
     test "encodes a message with a transform module from its transformed value" do

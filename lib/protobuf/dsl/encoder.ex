@@ -26,6 +26,10 @@ defmodule Protobuf.DSL.Encoder do
 
   alias Protobuf.{FieldProps, MessageProps}
 
+  # The fields of a larger message are encoded in several functions, because the time to compile a
+  # function grows much faster than its size. Smaller groups cost a call more often.
+  @group_size 32
+
   @varint_types %{
     int32: {-0x80000000, 0x7FFFFFFF},
     int64: {-0x8000000000000000, 0x7FFFFFFFFFFFFFFF},
@@ -82,12 +86,13 @@ defmodule Protobuf.DSL.Encoder do
 
   defp quoted_message_encoder(%MessageProps{} = props) do
     fields = ordered_fields(props)
+    groups = Enum.chunk_every(fields, @group_size)
 
     quote do
       @doc false
       @spec __encode_sized__(term()) :: {iodata(), non_neg_integer()} | :skip
       def __encode_sized__(%__MODULE__{unquote_splicing(quoted_destructure(fields))} = msg) do
-        unquote(quoted_encode_body(fields, props))
+        unquote(quoted_encode_body(groups, props))
       rescue
         error ->
           Protobuf.Encoder.reraise_generated_error(msg, __MODULE__, error, __STACKTRACE__)
@@ -97,6 +102,7 @@ defmodule Protobuf.DSL.Encoder do
         Protobuf.Encoder.encode_child_sized(other, __MODULE__)
       end
 
+      unquote(quoted_group_functions(groups, props))
       unquote(block(Enum.map(fields, &quoted_field_helper(&1, props))))
     end
   end
@@ -152,16 +158,52 @@ defmodule Protobuf.DSL.Encoder do
 
   defp quoted_fallback_entry_encoder(%MessageProps{}), do: nil
 
-  defp quoted_encode_body(fields, %MessageProps{} = props) do
+  defp quoted_encode_body(groups, %MessageProps{} = props) do
     quote do
       acc = {[], 0}
       unquote(quoted_oneof_values(props))
-      unquote_splicing(Enum.map(fields, &quoted_field(&1, props, field_var(&1, props))))
+      unquote(quoted_groups(groups, props))
       unquote(quoted_unknown_fields())
       unquote(quoted_extensions(props))
       acc
     end
   end
+
+  defp quoted_groups([fields], props), do: quoted_fields(fields, props)
+
+  defp quoted_groups(groups, _props) do
+    block(
+      for {fields, index} <- Enum.with_index(groups) do
+        quote(do: acc = unquote(group_name(index))(unquote_splicing(group_args(fields))))
+      end
+    )
+  end
+
+  defp quoted_group_functions([_fields], _props), do: nil
+
+  defp quoted_group_functions(groups, props) do
+    block(
+      for {fields, index} <- Enum.with_index(groups) do
+        quote do
+          defp unquote(group_name(index))(unquote_splicing(group_args(fields))) do
+            unquote(quoted_fields(fields, props))
+            acc
+          end
+        end
+      end
+    )
+  end
+
+  defp group_args(fields) do
+    oneofs = if Enum.any?(fields, & &1.oneof), do: [quote(do: oneofs)], else: []
+    Keyword.values(quoted_destructure(fields)) ++ [quote(do: acc) | oneofs]
+  end
+
+  defp quoted_fields(fields, props) do
+    block(Enum.map(fields, &quoted_field(&1, props, field_var(&1, props))))
+  end
+
+  defp group_name(index), do: :"__encode_fields_#{index}__"
 
   # Fields are encoded in tag order because some conformance tests expect it.
   defp ordered_fields(%MessageProps{ordered_tags: tags, field_props: field_props}) do
@@ -507,13 +549,23 @@ defmodule Protobuf.DSL.Encoder do
        when type in [:string, :bytes] do
     fast =
       quote do
-        unquote(if type == :string, do: quoted_validate_utf8(val))
         {io, size} = acc
         length = byte_size(unquote(val))
         prefix = Protobuf.Wire.Varint.encode(length)
 
         {[io, unquote(fp.encoded_fnum), prefix | unquote(val)],
          size + unquote(byte_size(fp.encoded_fnum)) + byte_size(prefix) + length}
+      end
+
+    fast =
+      if type == :string do
+        quote do
+          if Protobuf.Wire.valid_utf8?(unquote(val)),
+            do: unquote(fast),
+            else: unquote(quoted_wire_emit(fp, val))
+        end
+      else
+        fast
       end
 
     [
@@ -630,19 +682,12 @@ defmodule Protobuf.DSL.Encoder do
 
   defp quoted_wire_emit(%FieldProps{encoded_fnum: key, type: type}, val) do
     quote do
-      {io, size} = acc
-      encoded = Protobuf.Encoder.encode_wire(unquote(Macro.escape(type)), unquote(val))
-
-      {[io, unquote(key) | encoded], size + unquote(byte_size(key)) + IO.iodata_length(encoded)}
-    end
-  end
-
-  defp quoted_validate_utf8(val) do
-    quote do
-      if not Protobuf.Wire.valid_utf8?(unquote(val)) do
-        raise Protobuf.EncodeError,
-          message: "invalid UTF-8 data for type string: #{inspect(unquote(val))}"
-      end
+      Protobuf.Encoder.emit_wire(
+        unquote(Macro.escape(type)),
+        unquote(key),
+        unquote(val),
+        acc
+      )
     end
   end
 
