@@ -516,6 +516,9 @@ defmodule Protobuf.DSL.Encoder do
       syntax == :proto2 and fp.required? ->
         []
 
+      fp.explicit_presence? ->
+        [nil, []]
+
       syntax == :proto2 ->
         Enum.uniq([nil, [] | List.wrap(fp.default && quoted_default_pattern(fp.default))])
 

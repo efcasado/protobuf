@@ -44,7 +44,9 @@ defmodule Protobuf.Protoc.CLITest do
           "one_file_per_module" => "true",
           "package_prefix" => "elixir.protobuf",
           "transform_module" => "My.Transform.Module",
-          "include_docs" => "true"
+          "include_docs" => "true",
+          "explicit_presence" => "true",
+          "check_required" => "true"
         }
         |> Enum.shuffle()
         |> Enum.map_join(",", fn {key, val} -> "#{key}=#{val}" end)
@@ -58,7 +60,9 @@ defmodule Protobuf.Protoc.CLITest do
                one_file_per_module?: true,
                package_prefix: "elixir.protobuf",
                transform_module: My.Transform.Module,
-               include_docs?: true
+               include_docs?: true,
+               explicit_presence?: true,
+               check_required?: true
              }
     end
 
@@ -81,6 +85,14 @@ defmodule Protobuf.Protoc.CLITest do
 
       assert_raise RuntimeError, ~r/invalid value for include_docs option/, fn ->
         parse_params(%Context{}, "include_docs=false")
+      end
+
+      assert_raise RuntimeError, ~r/invalid value for explicit_presence option/, fn ->
+        parse_params(%Context{}, "explicit_presence=false")
+      end
+
+      assert_raise RuntimeError, ~r/invalid value for check_required option/, fn ->
+        parse_params(%Context{}, "check_required=false")
       end
 
       assert_raise RuntimeError, ~r/package_prefix can't be empty/, fn ->

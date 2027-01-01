@@ -15,6 +15,9 @@ defmodule Protobuf.FieldProps do
           required?: boolean,
           optional?: boolean,
           proto3_optional?: boolean,
+
+          # Whether nil stands for an absent proto2 field, rather than its default.
+          explicit_presence?: boolean,
           repeated?: boolean,
           enum?: boolean,
           embedded?: boolean,
@@ -34,6 +37,7 @@ defmodule Protobuf.FieldProps do
             required?: false,
             optional?: false,
             proto3_optional?: false,
+            explicit_presence?: false,
             repeated?: false,
             enum?: false,
             embedded?: false,

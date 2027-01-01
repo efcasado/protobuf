@@ -23,6 +23,9 @@ defmodule Protobuf.MessageProps do
           extendable?: boolean(),
           map?: boolean(),
 
+          # Whether decoding raises when a required field is missing.
+          check_required?: boolean(),
+
           # See Protobuf.DSL.extensions/1.
           extension_range: [{non_neg_integer(), non_neg_integer()}] | nil,
 
@@ -41,6 +44,7 @@ defmodule Protobuf.MessageProps do
             enum?: false,
             extendable?: false,
             map?: false,
+            check_required?: false,
             extension_range: [],
             json_index: nil
 end

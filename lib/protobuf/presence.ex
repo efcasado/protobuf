@@ -65,9 +65,10 @@ defmodule Protobuf.Presence do
     end
   end
 
-  # Proto2 singular fields track explicit presence, but this library's struct
-  # representation can't distinguish absent custom defaults from explicit ones.
+  # Proto2 singular fields track explicit presence, but without the `:explicit_presence` option
+  # a struct can't distinguish absent custom defaults from explicit ones.
   def get_field_presence(:proto2, nil, _field_prop), do: :not_present
+  def get_field_presence(:proto2, _value, %FieldProps{explicit_presence?: true}), do: :present
   def get_field_presence(:proto2, value, %FieldProps{default: value, oneof: nil}), do: :maybe
   def get_field_presence(:proto2, _value, _field_prop), do: :present
 

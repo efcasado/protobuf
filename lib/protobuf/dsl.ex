@@ -250,8 +250,16 @@ defmodule Protobuf.DSL do
   defp generate_message_props(fields, oneofs, extensions, options) do
     syntax = Keyword.get(options, :syntax, :proto2)
 
+    # The defaults of a map entry are those of its key and value, which are always present.
+    explicit_presence? =
+      syntax == :proto2 and Keyword.get(options, :explicit_presence) == true and
+        Keyword.get(options, :map) != true
+
     field_props =
-      Map.new(fields, fn {name, fnum, opts} -> {fnum, field_props(syntax, name, fnum, opts)} end)
+      Map.new(fields, fn {name, fnum, opts} ->
+        props = field_props(syntax, name, fnum, opts)
+        {fnum, cal_explicit_presence(props, explicit_presence?)}
+      end)
 
     # The "reverse" of field props, that is, a map from atom name to field number.
     # We calculate this from "fields" instead of just reversing "field_props" because
@@ -279,6 +287,7 @@ defmodule Protobuf.DSL do
       oneof: Enum.reverse(oneofs),
       enum?: Keyword.get(options, :enum) == true,
       map?: Keyword.get(options, :map) == true,
+      check_required?: Keyword.get(options, :check_required) == true,
       extension_range: extensions
     }
 
@@ -434,6 +443,10 @@ defmodule Protobuf.DSL do
 
   defp cal_packed(%FieldProps{} = props, _syntax), do: %{props | packed?: false}
 
+  defp cal_explicit_presence(%FieldProps{} = props, explicit_presence?) do
+    %{props | explicit_presence?: explicit_presence? and not (props.repeated? or props.map?)}
+  end
+
   defp cal_repeated(%FieldProps{map?: true} = props), do: %{props | repeated?: false}
 
   defp cal_repeated(%FieldProps{repeated?: true, oneof: oneof}) when not is_nil(oneof),
@@ -498,6 +511,7 @@ defmodule Protobuf.DSL do
   @doc false
   def field_default(syntax, field_props)
 
+  def field_default(_syntax, %FieldProps{explicit_presence?: true}), do: nil
   def field_default(_syntax, %FieldProps{default: default}) when not is_nil(default), do: default
   def field_default(_syntax, %FieldProps{repeated?: true}), do: []
   def field_default(_syntax, %FieldProps{map?: true}), do: %{}

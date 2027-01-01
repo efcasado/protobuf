@@ -62,6 +62,19 @@ defmodule Protobuf.Protoc.Generator.MessageTest do
     TestHelpers.purge_modules([Pkg.Name.Foo])
   end
 
+  test "generate/2 passes the presence options to proto2 messages only" do
+    ctx = %Context{explicit_presence?: true, check_required?: true}
+    desc = %Google.Protobuf.DescriptorProto{name: "Foo"}
+
+    {[], [{_mod, proto2}]} = Generator.generate(%{ctx | syntax: :proto2}, desc)
+    {[], [{_mod, proto3}]} = Generator.generate(%{ctx | syntax: :proto3}, desc)
+
+    assert proto2 =~ "check_required: true"
+    assert proto2 =~ "explicit_presence: true"
+    refute proto3 =~ "check_required"
+    refute proto3 =~ "explicit_presence"
+  end
+
   test "generate/2 refuses to inject code via a malicious field name" do
     ctx = %Context{syntax: :proto3}
 

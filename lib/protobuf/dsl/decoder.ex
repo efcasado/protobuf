@@ -440,6 +440,8 @@ defmodule Protobuf.DSL.Decoder do
         __finish_message__(unquote(quoted_message(values ++ reversed)))
       end
 
+      unquote_splicing(quoted_check_required(props))
+
       defp __finish_message__(%{unquote_splicing(empty_in_message)} = message)
            when not is_map_key(message, :__pb_extensions__),
            do: unquote(message)
@@ -451,6 +453,19 @@ defmodule Protobuf.DSL.Decoder do
           |> Protobuf.Decoder.reverse_repeated_extensions()
 
         unquote(message)
+      end
+    end
+  end
+
+  defp quoted_check_required(%MessageProps{check_required?: false}), do: []
+
+  defp quoted_check_required(%MessageProps{field_props: field_props}) do
+    for {_fnum, %FieldProps{required?: true, name_atom: name}} <- field_props do
+      quote do
+        defp __finish_message__(%{unquote(name) => nil}) do
+          raise Protobuf.DecodeError,
+            message: unquote("missing required field #{name}")
+        end
       end
     end
   end

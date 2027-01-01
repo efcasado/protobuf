@@ -158,6 +158,26 @@ defmodule Protobuf.Protoc.CLI do
     end
   end
 
+  defp parse_param("explicit_presence=" <> value, %Context{} = ctx) do
+    case value do
+      "true" ->
+        %{ctx | explicit_presence?: true}
+
+      other ->
+        raise "invalid value for explicit_presence option, expected \"true\", got: #{inspect(other)}"
+    end
+  end
+
+  defp parse_param("check_required=" <> value, %Context{} = ctx) do
+    case value do
+      "true" ->
+        %{ctx | check_required?: true}
+
+      other ->
+        raise "invalid value for check_required option, expected \"true\", got: #{inspect(other)}"
+    end
+  end
+
   defp parse_param(_unknown, ctx) do
     ctx
   end

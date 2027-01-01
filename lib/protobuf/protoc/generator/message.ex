@@ -117,7 +117,9 @@ defmodule Protobuf.Protoc.Generator.Message do
       deprecated: msg_options && msg_options.deprecated,
       protoc_gen_elixir_version: Util.version(),
       full_name: full_name,
-      proto_source: ctx.gen_proto_source? && ctx.proto_file_name
+      proto_source: ctx.gen_proto_source? && ctx.proto_file_name,
+      explicit_presence: syntax == :proto2 && ctx.explicit_presence?,
+      check_required: syntax == :proto2 && ctx.check_required?
     }
 
     str = Util.options_to_str(opts)

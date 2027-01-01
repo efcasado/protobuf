@@ -5,6 +5,8 @@
 ### Enhancements
 
   * Generate specialized encoder functions at compile time, making `Protobuf.encode/1` 3-6x faster.
+  * Add the `:explicit_presence` and `:check_required` options to `use Protobuf`, and `explicit_presence=true` and `check_required=true` to the `protoc` plugin.
+  * Add `Protobuf.field_default/2`.
   * Generate specialized decoder functions at compile time, making `Protobuf.decode/2` about 2x faster for most messages.
 
 ## 0.17.1

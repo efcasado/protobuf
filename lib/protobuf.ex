@@ -35,6 +35,13 @@ defmodule Protobuf do
     * `:syntax` - The syntax of the schema. Can be `:proto2` or `:proto3`. Defaults to `:proto2`.
     * `:enum` - A boolean that tells whether this message is an enum. Defaults to `false`.
     * `:map` - A boolean that tells whether this message is a map. Defaults to `false`.
+    * `:explicit_presence` - A boolean that tells whether the fields of a `:proto2` message that
+      are not set are `nil` rather than their default. A field set to its default is then encoded,
+      and `field_presence/2` tells it from one that is not set. See `field_default/2` for the
+      default. Defaults to `false`.
+    * `:check_required` - A boolean that tells whether decoding the message raises a
+      `Protobuf.DecodeError` when a required field is missing. One that declares a default is only
+      checked together with `:explicit_presence`. Defaults to `false`.
 
   """
 
@@ -331,6 +338,23 @@ defmodule Protobuf do
   @doc since: "0.17.0"
   @spec field_presence(message :: struct(), field :: atom()) :: field_presence()
   defdelegate field_presence(message, field), to: Protobuf.Presence
+
+  @doc """
+  Returns the default that the schema declares for a field, or `nil` if it declares none.
+
+  ## Examples
+
+      # optional int32 retries = 1 [default = 3];
+      Protobuf.field_default(MyMessage, :retries)
+      #=> 3
+
+  """
+  @doc since: "0.18.0"
+  @spec field_default(module(), field :: atom()) :: term()
+  def field_default(module, field) when is_atom(module) and is_atom(field) do
+    %{field_tags: tags, field_props: props} = module.__message_props__()
+    Map.fetch!(props, Map.fetch!(tags, field)).default
+  end
 
   @doc """
   Loads extensions modules.

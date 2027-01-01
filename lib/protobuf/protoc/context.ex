@@ -53,6 +53,10 @@ defmodule Protobuf.Protoc.Context do
             # Include visible module docs in the generated protobuf modules
             include_docs?: false,
 
+            # Pass the options of the same names to `use Protobuf` in proto2 messages
+            explicit_presence?: false,
+            check_required?: false,
+
             # Elixirpb.FileOptions
             custom_file_options: %{},
 

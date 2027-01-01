@@ -188,6 +188,20 @@ With `include_docs=true`, the generated modules will not have the
 $ protoc --elixir_out=./lib --elixir_opt=include_docs=true *.proto
 ```
 
+### Presence and required fields in proto2
+
+By default, a proto2 field that isn't set has its default value, a field set to
+its default isn't encoded, and decoding doesn't check required fields.
+
+With `explicit_presence=true`, fields that aren't set are `nil`, and a field
+set to its default is encoded. `Protobuf.field_default/2` returns the default.
+With `check_required=true`, decoding a message without one of its required
+fields raises a `Protobuf.DecodeError`.
+
+```
+$ protoc --elixir_out=./lib --elixir_opt=explicit_presence=true,check_required=true *.proto
+```
+
 ### gRPC Support
 
 If you write [services](https://developers.google.com/protocol-buffers/docs/proto#services) in
