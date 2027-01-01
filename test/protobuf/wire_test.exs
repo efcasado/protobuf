@@ -1,5 +1,6 @@
 defmodule Protobuf.WireTest do
   use ExUnit.Case, async: true
+  use ExUnitProperties
 
   alias Protobuf.EncodeError
   alias Protobuf.Wire
@@ -405,6 +406,32 @@ defmodule Protobuf.WireTest do
 
       assert_raise Protobuf.DecodeError, msg, fn ->
         Wire.decode({:enum, "invalid"}, <<0>>)
+      end
+    end
+  end
+
+  describe "valid_utf8?/1" do
+    property "agrees with String.valid?/1" do
+      # Cutting a string anywhere leaves incomplete characters, which random bytes rarely are.
+      cut =
+        gen(
+          all string <- string(:utf8, min_length: 1),
+              size <- integer(0..byte_size(string)),
+              do: binary_part(string, 0, size)
+        )
+
+      check all binary <- one_of([string(:utf8), cut, binary()]) do
+        assert Wire.valid_utf8?(binary) == String.valid?(binary)
+      end
+    end
+
+    test "rejects surrogates, overlong encodings and code points that are too high" do
+      for binary <- [<<0xED, 0xA0, 0x80>>, <<0xC0, 0x80>>, <<0xF4, 0x90, 0x80, 0x80>>] do
+        refute Wire.valid_utf8?(binary)
+      end
+
+      for codepoint <- [0xD7FF, 0xE000, 0xFEFF, 0xFFFE, 0xFFFF, 0x10FFFF] do
+        assert Wire.valid_utf8?(<<codepoint::utf8>>)
       end
     end
   end

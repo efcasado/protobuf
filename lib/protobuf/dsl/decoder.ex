@@ -9,9 +9,10 @@ defmodule Protobuf.DSL.Decoder do
   #
   # Each message module gets:
   #
-  #   * `__decode_message__(binary, nesting)` - decodes a whole message.
+  #   * `__decode_message__(binary, depth, max_depth)` - decodes a whole message.
   #
-  #   * `__decode_fields__(binary, message, nesting)` - decodes the remaining fields into `message`.
+  #   * `__decode_fields__(binary, message, depth, max_depth)` - decodes the remaining fields into
+  #     `message`.
   #
   # Anything else that is valid on the wire (unknown fields, extensions, groups, a known field with
   # another wire type, or a key encoded in more bytes than it needs) goes through
@@ -41,19 +42,19 @@ defmodule Protobuf.DSL.Decoder do
 
     quote do
       @doc false
-      @spec __decode_message__(binary(), Protobuf.Decoder.nesting()) :: term()
-      def __decode_message__(bin, nesting) do
-        __decode_fields__(bin, __struct__(), nesting)
+      @spec __decode_message__(binary(), non_neg_integer(), non_neg_integer()) :: term()
+      def __decode_message__(bin, depth, max_depth) do
+        __decode_fields__(bin, __struct__(), depth, max_depth)
       end
 
       @doc false
-      @spec __decode_fields__(binary(), struct(), Protobuf.Decoder.nesting()) :: term()
-      def __decode_fields__(<<>>, message, _nesting), do: __finish_decoding__(message)
+      @spec __decode_fields__(binary(), struct(), non_neg_integer(), non_neg_integer()) :: term()
+      def __decode_fields__(<<>>, message, _depth, _max_depth), do: __finish_decoding__(message)
 
       unquote_splicing(Enum.flat_map(fields, &quoted_key_clauses(&1, props)))
 
-      def __decode_fields__(<<bin::bits>>, message, nesting) do
-        Protobuf.Decoder.decode_field(bin, message, __message_props__(), nesting)
+      def __decode_fields__(<<bin::bits>>, message, depth, max_depth) do
+        Protobuf.Decoder.decode_field(bin, message, __message_props__(), depth, max_depth)
       end
 
       unquote(
@@ -86,16 +87,26 @@ defmodule Protobuf.DSL.Decoder do
 
   defp quoted_key_clause(fnum, wire_varint() = wire_type, _field, _props) do
     quote do
-      def __decode_fields__(<<unquote(key(fnum, wire_type)), rest::bits>>, message, nesting) do
-        __decode_varint__(rest, unquote(fnum), message, nesting)
+      def __decode_fields__(
+            <<unquote(key(fnum, wire_type)), rest::bits>>,
+            message,
+            depth,
+            max_depth
+          ) do
+        __decode_varint__(rest, unquote(fnum), message, depth, max_depth)
       end
     end
   end
 
   defp quoted_key_clause(fnum, wire_delimited() = wire_type, _field, _props) do
     quote do
-      def __decode_fields__(<<unquote(key(fnum, wire_type)), rest::bits>>, message, nesting) do
-        __decode_delimited__(rest, unquote(fnum), message, nesting)
+      def __decode_fields__(
+            <<unquote(key(fnum, wire_type)), rest::bits>>,
+            message,
+            depth,
+            max_depth
+          ) do
+        __decode_delimited__(rest, unquote(fnum), message, depth, max_depth)
       end
     end
   end
@@ -108,9 +119,10 @@ defmodule Protobuf.DSL.Decoder do
       def __decode_fields__(
             <<unquote(key(fnum, wire_type)), value::bits-unquote(bits), rest::bits>>,
             message,
-            nesting
+            depth,
+            max_depth
           ) do
-        __decode_fields__(rest, unquote(quoted_put_scalar(field, props)), nesting)
+        __decode_fields__(rest, unquote(quoted_put_scalar(field, props)), depth, max_depth)
       end
     end
   end
@@ -129,15 +141,22 @@ defmodule Protobuf.DSL.Decoder do
     quote do
       require Protobuf.Wire.Varint
 
-      Protobuf.Wire.Varint.defdecoderp __decode_varint__(field_number, message, nesting) do
-        __put_varint__(var!(rest), field_number, var!(value), message, nesting)
+      Protobuf.Wire.Varint.defdecoderp __decode_varint__(field_number, message, depth, max_depth) do
+        __put_varint__(var!(rest), field_number, var!(value), message, depth, max_depth)
       end
 
       unquote_splicing(
         for field <- fields do
           quote do
-            defp __put_varint__(<<rest::bits>>, unquote(field.fnum), value, message, nesting) do
-              __decode_fields__(rest, unquote(quoted_put_scalar(field, props)), nesting)
+            defp __put_varint__(
+                   <<rest::bits>>,
+                   unquote(field.fnum),
+                   value,
+                   message,
+                   depth,
+                   max_depth
+                 ) do
+              __decode_fields__(rest, unquote(quoted_put_scalar(field, props)), depth, max_depth)
             end
           end
         end
@@ -153,12 +172,17 @@ defmodule Protobuf.DSL.Decoder do
     quote do
       require Protobuf.Wire.Varint
 
-      Protobuf.Wire.Varint.defdecoderp __decode_delimited__(field_number, message, nesting) do
+      Protobuf.Wire.Varint.defdecoderp __decode_delimited__(
+                                         field_number,
+                                         message,
+                                         depth,
+                                         max_depth
+                                       ) do
         size = var!(value)
 
         case var!(rest) do
           <<value::bytes-size(^size), rest::bits>> ->
-            __put_delimited__(rest, field_number, value, message, nesting)
+            __put_delimited__(rest, field_number, value, message, depth, max_depth)
 
           rest ->
             Protobuf.Decoder.raise_insufficient_data(
@@ -173,8 +197,20 @@ defmodule Protobuf.DSL.Decoder do
       unquote_splicing(
         for field <- fields do
           quote do
-            defp __put_delimited__(<<rest::bits>>, unquote(field.fnum), value, message, nesting) do
-              __decode_fields__(rest, unquote(quoted_put_delimited(field, props)), nesting)
+            defp __put_delimited__(
+                   <<rest::bits>>,
+                   unquote(field.fnum),
+                   value,
+                   message,
+                   depth,
+                   max_depth
+                 ) do
+              __decode_fields__(
+                rest,
+                unquote(quoted_put_delimited(field, props)),
+                depth,
+                max_depth
+              )
             end
           end
         end
@@ -218,13 +254,19 @@ defmodule Protobuf.DSL.Decoder do
         value,
         message.unquote(name),
         unquote(Macro.escape(field)),
-        nesting
+        depth,
+        max_depth
       )
     end
   end
 
   defp quoted_put_embedded(%FieldProps{name_atom: name, type: type} = field, props) do
-    decoded = quote(do: Protobuf.Decoder.decode_embedded(value, unquote(type), nesting))
+    decoded =
+      quote do
+        if depth < max_depth,
+          do: unquote(type).__decode_message__(value, depth + 1, max_depth),
+          else: Protobuf.Decoder.decode_embedded(value, unquote(type), depth, max_depth)
+      end
 
     cond do
       field.repeated? ->

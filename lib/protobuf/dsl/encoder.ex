@@ -639,7 +639,7 @@ defmodule Protobuf.DSL.Encoder do
 
   defp quoted_validate_utf8(val) do
     quote do
-      if not String.valid?(unquote(val)) do
+      if not Protobuf.Wire.valid_utf8?(unquote(val)) do
         raise Protobuf.EncodeError,
           message: "invalid UTF-8 data for type string: #{inspect(unquote(val))}"
       end

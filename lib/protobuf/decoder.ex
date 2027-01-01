@@ -11,9 +11,9 @@ defmodule Protobuf.Decoder do
   alias Protobuf.{DecodeError, FieldProps, MessageProps, Wire}
 
   @compile {:inline,
-            dispatch_field: 5,
-            skip_varint: 5,
-            skip_delimited: 5,
+            dispatch_field: 6,
+            skip_varint: 6,
+            skip_delimited: 6,
             reverse_repeated: 2,
             field_key: 2}
 
@@ -24,18 +24,14 @@ defmodule Protobuf.Decoder do
   # `:max_nesting_depth` option to decode/3.
   @default_max_nesting_depth 100
 
-  @typedoc """
-  The current and the maximum nesting depth.
-
-  The top-level message is at depth 0, and each embedded message is decoded one level deeper.
-  Threading the maximum through decoding saves reading any configuration at every level.
-  """
-  @type nesting() :: {non_neg_integer(), non_neg_integer()}
+  # How deep the message being decoded is nested, from 0, and the limit. They are two arguments
+  # rather than a tuple because decoding is measurably faster without one.
+  @typep depth() :: non_neg_integer()
 
   @spec decode(binary(), module(), keyword()) :: term()
   def decode(bin, module, opts) when is_binary(bin) and is_atom(module) and is_list(opts) do
     max_nesting_depth = Keyword.get(opts, :max_nesting_depth, @default_max_nesting_depth)
-    module.__decode_message__(bin, {_nesting_depth = 0, max_nesting_depth})
+    module.__decode_message__(bin, _depth = 0, max_nesting_depth)
   end
 
   @doc false
@@ -49,12 +45,17 @@ defmodule Protobuf.Decoder do
   end
 
   # No generated decoder expects a group, so there is no need to go back to it for one.
-  defp decode_rest(<<_::5, wire_start_group()::3, _::bits>> = rest, %module{} = message, nesting) do
-    decode_field(rest, message, module.__message_props__(), nesting)
+  defp decode_rest(
+         <<_::5, wire_start_group()::3, _::bits>> = rest,
+         %module{} = message,
+         depth,
+         max_depth
+       ) do
+    decode_field(rest, message, module.__message_props__(), depth, max_depth)
   end
 
-  defp decode_rest(<<rest::bits>>, %module{} = message, nesting) do
-    module.__decode_fields__(rest, message, nesting)
+  defp decode_rest(<<rest::bits>>, %module{} = message, depth, max_depth) do
+    module.__decode_fields__(rest, message, depth, max_depth)
   end
 
   # Decodes one field of any kind, and then the rest of the message with its generated decoder.
@@ -71,36 +72,39 @@ defmodule Protobuf.Decoder do
   # tag value larger than 2^32 - 1, and an overlong varint uses more than 5 bytes. Anything that
   # doesn't match one of these clauses falls through to the catch-all that raises.
   @doc false
-  @spec decode_field(binary(), struct(), MessageProps.t(), nesting()) :: term()
-  def decode_field(<<0::1, x0::7, rest::bits>>, message, props, nesting) do
-    dispatch_field(x0, rest, message, props, nesting)
+  @spec decode_field(binary(), struct(), MessageProps.t(), depth(), depth()) :: term()
+  def decode_field(<<0::1, x0::7, rest::bits>>, message, props, depth, max_depth) do
+    dispatch_field(x0, rest, message, props, depth, max_depth)
   end
 
-  def decode_field(<<1::1, x0::7, 0::1, x1::7, rest::bits>>, message, props, nesting) do
-    dispatch_field(x0 + bsl(x1, 7), rest, message, props, nesting)
+  def decode_field(<<1::1, x0::7, 0::1, x1::7, rest::bits>>, message, props, depth, max_depth) do
+    dispatch_field(x0 + bsl(x1, 7), rest, message, props, depth, max_depth)
   end
 
   def decode_field(
         <<1::1, x0::7, 1::1, x1::7, 0::1, x2::7, rest::bits>>,
         message,
         props,
-        nesting
+        depth,
+        max_depth
       ) do
-    dispatch_field(x0 + bsl(x1, 7) + bsl(x2, 14), rest, message, props, nesting)
+    dispatch_field(x0 + bsl(x1, 7) + bsl(x2, 14), rest, message, props, depth, max_depth)
   end
 
   def decode_field(
         <<1::1, x0::7, 1::1, x1::7, 1::1, x2::7, 0::1, x3::7, rest::bits>>,
         message,
         props,
-        nesting
+        depth,
+        max_depth
       ) do
     dispatch_field(
       x0 + bsl(x1, 7) + bsl(x2, 14) + bsl(x3, 21),
       rest,
       message,
       props,
-      nesting
+      depth,
+      max_depth
     )
   end
 
@@ -108,7 +112,8 @@ defmodule Protobuf.Decoder do
         <<1::1, x0::7, 1::1, x1::7, 1::1, x2::7, 1::1, x3::7, 0::1, x4::7, rest::bits>>,
         message,
         props,
-        nesting
+        depth,
+        max_depth
       )
       when x4 <= 0x0F do
     dispatch_field(
@@ -116,20 +121,21 @@ defmodule Protobuf.Decoder do
       rest,
       message,
       props,
-      nesting
+      depth,
+      max_depth
     )
   end
 
-  def decode_field(<<_::bits>>, _message, _props, _nesting) do
+  def decode_field(<<_::bits>>, _message, _props, _depth, _max_depth) do
     raise Protobuf.DecodeError, message: "cannot decode binary data: invalid field tag"
   end
 
-  defp dispatch_field(tag, rest, message, props, nesting) do
+  defp dispatch_field(tag, rest, message, props, depth, max_depth) do
     field_number = bsr(tag, 3)
     wire_type = band(tag, 0b00000111)
 
     if field_number != 0 do
-      handle_field(rest, field_number, wire_type, message, props, nesting)
+      handle_field(rest, field_number, wire_type, message, props, depth, max_depth)
     else
       raise Protobuf.DecodeError, message: "invalid field number 0 when decoding binary data"
     end
@@ -141,64 +147,81 @@ defmodule Protobuf.Decoder do
          wire_start_group(),
          message,
          props,
-         nesting
+         depth,
+         max_depth
        ) do
-    skip_field(bin, message, props, [field_number], nesting)
+    skip_field(bin, message, props, [field_number], depth, max_depth)
   end
 
-  defp handle_field(<<_bin::bits>>, closing, wire_end_group(), _message, _props, _nesting) do
+  defp handle_field(
+         <<_bin::bits>>,
+         closing,
+         wire_end_group(),
+         _message,
+         _props,
+         _depth,
+         _max_depth
+       ) do
     msg = "closing group #{inspect(closing)} but no groups are open"
     raise Protobuf.DecodeError, message: msg
   end
 
-  defp handle_field(<<bin::bits>>, field_number, wire_varint(), message, props, nesting) do
-    decode_varint(bin, field_number, message, props, nesting)
+  defp handle_field(<<bin::bits>>, field_number, wire_varint(), message, props, depth, max_depth) do
+    decode_varint(bin, field_number, message, props, depth, max_depth)
   end
 
-  defp handle_field(<<bin::bits>>, field_number, wire_delimited(), message, props, nesting) do
-    decode_delimited(bin, field_number, message, props, nesting)
+  defp handle_field(
+         <<bin::bits>>,
+         field_number,
+         wire_delimited(),
+         message,
+         props,
+         depth,
+         max_depth
+       ) do
+    decode_delimited(bin, field_number, message, props, depth, max_depth)
   end
 
-  defp handle_field(<<bin::bits>>, field_number, wire_32bits(), message, props, nesting) do
+  defp handle_field(<<bin::bits>>, field_number, wire_32bits(), message, props, depth, max_depth) do
     case bin do
       <<value::bits-32, rest::bits>> ->
-        handle_value(rest, field_number, wire_32bits(), value, message, props, nesting)
+        handle_value(rest, field_number, wire_32bits(), value, message, props, depth, max_depth)
 
       _ ->
         raise_insufficient_data(bin, 4, field_number, props)
     end
   end
 
-  defp handle_field(<<bin::bits>>, field_number, wire_64bits(), message, props, nesting) do
+  defp handle_field(<<bin::bits>>, field_number, wire_64bits(), message, props, depth, max_depth) do
     case bin do
       <<value::bits-64, rest::bits>> ->
-        handle_value(rest, field_number, wire_64bits(), value, message, props, nesting)
+        handle_value(rest, field_number, wire_64bits(), value, message, props, depth, max_depth)
 
       _ ->
         raise_insufficient_data(bin, 8, field_number, props)
     end
   end
 
-  defp handle_field(_bin, _field_number, wire_type, _message, _props, _nesting) do
+  defp handle_field(_bin, _field_number, wire_type, _message, _props, _depth, _max_depth) do
     raise Protobuf.DecodeError,
       message: "cannot decode binary data, unknown wire type: #{inspect(wire_type)}"
   end
 
-  defdecoderp skip_field(message, props, groups, nesting) do
+  defdecoderp skip_field(message, props, groups, depth, max_depth) do
     field_number = bsr(value, 3)
     wire_type = band(value, 7)
 
     case wire_type do
       wire_start_group() ->
-        skip_field(rest, message, props, [field_number | groups], nesting)
+        skip_field(rest, message, props, [field_number | groups], depth, max_depth)
 
       wire_end_group() ->
         case groups do
           [^field_number] ->
-            decode_rest(rest, message, nesting)
+            decode_rest(rest, message, depth, max_depth)
 
           [^field_number | groups] ->
-            skip_field(rest, message, props, groups, nesting)
+            skip_field(rest, message, props, groups, depth, max_depth)
 
           [group | _] ->
             msg = "closing group #{inspect(field_number)} but group #{inspect(group)} is open"
@@ -206,16 +229,16 @@ defmodule Protobuf.Decoder do
         end
 
       wire_varint() ->
-        skip_varint(rest, message, props, groups, nesting)
+        skip_varint(rest, message, props, groups, depth, max_depth)
 
       wire_delimited() ->
-        skip_delimited(rest, message, props, groups, nesting)
+        skip_delimited(rest, message, props, groups, depth, max_depth)
 
       wire_32bits() ->
-        rest |> skip_bits(32) |> skip_field(message, props, groups, nesting)
+        rest |> skip_bits(32) |> skip_field(message, props, groups, depth, max_depth)
 
       wire_64bits() ->
-        rest |> skip_bits(64) |> skip_field(message, props, groups, nesting)
+        rest |> skip_bits(64) |> skip_field(message, props, groups, depth, max_depth)
 
       wire_type ->
         message =
@@ -231,13 +254,13 @@ defmodule Protobuf.Decoder do
     end
   end
 
-  defdecoderp skip_varint(message, props, groups, nesting) do
+  defdecoderp skip_varint(message, props, groups, depth, max_depth) do
     _ = value
-    skip_field(rest, message, props, groups, nesting)
+    skip_field(rest, message, props, groups, depth, max_depth)
   end
 
-  defdecoderp skip_delimited(message, props, groups, nesting) do
-    rest |> skip_bits(value * 8) |> skip_field(message, props, groups, nesting)
+  defdecoderp skip_delimited(message, props, groups, depth, max_depth) do
+    rest |> skip_bits(value * 8) |> skip_field(message, props, groups, depth, max_depth)
   end
 
   defp skip_bits(binary, length) do
@@ -247,16 +270,16 @@ defmodule Protobuf.Decoder do
     end
   end
 
-  defdecoderp decode_varint(field_number, message, props, nesting) do
-    handle_value(rest, field_number, wire_varint(), value, message, props, nesting)
+  defdecoderp decode_varint(field_number, message, props, depth, max_depth) do
+    handle_value(rest, field_number, wire_varint(), value, message, props, depth, max_depth)
   end
 
-  defdecoderp decode_delimited(field_number, message, props, nesting) do
+  defdecoderp decode_delimited(field_number, message, props, depth, max_depth) do
     bytes_remaining = byte_size(rest)
 
     if value <= bytes_remaining do
       <<bytes::bytes-size(^value), rest::bits>> = rest
-      handle_value(rest, field_number, wire_delimited(), bytes, message, props, nesting)
+      handle_value(rest, field_number, wire_delimited(), bytes, message, props, depth, max_depth)
     else
       raise_insufficient_data(rest, value, field_number, props)
     end
@@ -279,15 +302,24 @@ defmodule Protobuf.Decoder do
     raise Protobuf.DecodeError, message: msg
   end
 
-  defp handle_value(<<rest::bits>>, field_number, wire_type, value, message, props, nesting) do
+  defp handle_value(
+         <<rest::bits>>,
+         field_number,
+         wire_type,
+         value,
+         message,
+         props,
+         depth,
+         max_depth
+       ) do
     case props.field_props do
       %{^field_number => %FieldProps{wire_type: ^wire_type} = prop} ->
         key = field_key(prop, props)
 
         new_message =
-          update_in_message(message, key, value, &value_for_field/4, prop, nesting)
+          update_in_message(message, key, value, &value_for_field/5, prop, depth, max_depth)
 
-        decode_rest(rest, new_message, nesting)
+        decode_rest(rest, new_message, depth, max_depth)
 
       # Repeated fields of primitive numeric types can be "packed" (encoded as wire_delimited()
       # one after the other) regardless of whether the schema marks them as packed?: true or
@@ -297,9 +329,9 @@ defmodule Protobuf.Decoder do
       %{^field_number => %FieldProps{repeated?: true, name_atom: name_atom} = prop}
       when wire_type == wire_delimited() ->
         new_message =
-          update_in_message(message, name_atom, value, &decode_packed/4, prop, nesting)
+          update_in_message(message, name_atom, value, &decode_packed/5, prop, depth, max_depth)
 
-        decode_rest(rest, new_message, nesting)
+        decode_rest(rest, new_message, depth, max_depth)
 
       # Known fields whose wire type doesn't match the schema are kept as unknown fields
       # (matching C++, Java, Go, and upb) without looking up extensions.
@@ -307,7 +339,7 @@ defmodule Protobuf.Decoder do
         %{__unknown_fields__: unknown_fields} = message
         new_field = {field_number, wire_type, value}
         new_message = %{message | __unknown_fields__: [new_field | unknown_fields]}
-        decode_rest(rest, new_message, nesting)
+        decode_rest(rest, new_message, depth, max_depth)
 
       %{} ->
         %mod{__unknown_fields__: unknown_fields} = message
@@ -316,7 +348,7 @@ defmodule Protobuf.Decoder do
           case Protobuf.Extension.get_extension_props_by_tag(mod, field_number) do
             {ext_mod, %{field_props: %FieldProps{wire_type: ^wire_type} = prop}} ->
               current_value = Protobuf.Extension.get(message, ext_mod, prop.name_atom, nil)
-              new_value = value_for_field(value, current_value, prop, nesting)
+              new_value = value_for_field(value, current_value, prop, depth, max_depth)
               Protobuf.Extension.put(mod, message, ext_mod, prop.name_atom, new_value)
 
             # Repeated numeric extensions can also be encoded as packed (wire_delimited()),
@@ -329,7 +361,7 @@ defmodule Protobuf.Decoder do
                 message
               else
                 current_value = Protobuf.Extension.get(message, ext_mod, prop.name_atom, nil)
-                new_value = decode_packed(value, current_value, prop, nesting)
+                new_value = decode_packed(value, current_value, prop, depth, max_depth)
                 Protobuf.Extension.put(mod, message, ext_mod, prop.name_atom, new_value)
               end
 
@@ -340,11 +372,11 @@ defmodule Protobuf.Decoder do
               %{message | __unknown_fields__: [new_field | unknown_fields]}
           end
 
-        decode_rest(rest, new_message, nesting)
+        decode_rest(rest, new_message, depth, max_depth)
     end
   end
 
-  defp value_for_field(value, current, %FieldProps{embedded?: false} = prop, _nesting) do
+  defp value_for_field(value, current, %FieldProps{embedded?: false} = prop, _depth, _max_depth) do
     %FieldProps{type: type, name_atom: name_atom, oneof: oneof, repeated?: repeated?} = prop
 
     val = Wire.decode(type, value)
@@ -358,14 +390,14 @@ defmodule Protobuf.Decoder do
     end
   end
 
-  defp value_for_field(bin, current, %FieldProps{map?: true} = prop, nesting) do
-    decode_map_entry(bin, current || %{}, prop, nesting)
+  defp value_for_field(bin, current, %FieldProps{map?: true} = prop, depth, max_depth) do
+    decode_map_entry(bin, current || %{}, prop, depth, max_depth)
   end
 
-  defp value_for_field(bin, current, %FieldProps{embedded?: true} = prop, nesting) do
+  defp value_for_field(bin, current, %FieldProps{embedded?: true} = prop, depth, max_depth) do
     %FieldProps{type: type, oneof: oneof, name_atom: name_atom, repeated?: repeated?} = prop
 
-    embed_msg = decode_embedded(bin, type, nesting)
+    embed_msg = decode_embedded(bin, type, depth, max_depth)
     val = if oneof, do: {name_atom, embed_msg}, else: embed_msg
 
     cond do
@@ -384,9 +416,9 @@ defmodule Protobuf.Decoder do
   end
 
   @doc false
-  @spec decode_map_entry(binary(), map(), FieldProps.t(), nesting()) :: map()
-  def decode_map_entry(bin, map, %FieldProps{type: type} = prop, nesting) do
-    %{key: key, value: value} = decode_embedded(bin, type, nesting)
+  @spec decode_map_entry(binary(), map(), FieldProps.t(), depth(), depth()) :: map()
+  def decode_map_entry(bin, map, %FieldProps{type: type} = prop, depth, max_depth) do
+    %{key: key, value: value} = decode_embedded(bin, type, depth, max_depth)
     key = if is_nil(key), do: map_default(prop, :key), else: key
     value = if is_nil(value), do: map_default(prop, :value), else: value
     Map.put(map, key, value)
@@ -396,18 +428,16 @@ defmodule Protobuf.Decoder do
   # deeply-nested (and possibly self-referential) message can't drive unbounded recursion and
   # exhaust the node's memory/CPU.
   @doc false
-  @spec decode_embedded(binary(), module(), nesting()) :: term()
-  def decode_embedded(bin, type, {nesting_depth, max_nesting_depth}) do
-    nesting_depth = nesting_depth + 1
+  @spec decode_embedded(binary(), module(), depth(), depth()) :: term()
+  def decode_embedded(bin, type, depth, max_depth) when depth < max_depth do
+    type.__decode_message__(bin, depth + 1, max_depth)
+  end
 
-    if nesting_depth > max_nesting_depth do
-      raise Protobuf.DecodeError,
-        message:
-          "embedded message nesting depth exceeds the maximum of #{max_nesting_depth} " <>
-            "(configurable via the `:max_nesting_depth` option to decode/3)"
-    end
-
-    type.__decode_message__(bin, {nesting_depth, max_nesting_depth})
+  def decode_embedded(_bin, _type, _depth, max_depth) do
+    raise Protobuf.DecodeError,
+      message:
+        "embedded message nesting depth exceeds the maximum of #{max_depth} " <>
+          "(configurable via the `:max_nesting_depth` option to decode/3)"
   end
 
   # An embedded message that is on the wire more than once is merged. A transform module can have
@@ -485,8 +515,14 @@ defmodule Protobuf.Decoder do
   end
 
   @doc false
-  @spec decode_packed(binary(), [term()] | nil, FieldProps.t(), nesting()) :: [term()]
-  def decode_packed(bin, current, %FieldProps{type: type, wire_type: wire_type}, _nesting) do
+  @spec decode_packed(binary(), [term()] | nil, FieldProps.t(), depth(), depth()) :: [term()]
+  def decode_packed(
+        bin,
+        current,
+        %FieldProps{type: type, wire_type: wire_type},
+        _depth,
+        _max_depth
+      ) do
     # List.wrap/1 wraps nil into [].
     current = List.wrap(current)
 
@@ -585,13 +621,13 @@ defmodule Protobuf.Decoder do
 
   # Receives an update_fun and calls it with value, props, and nesting params to avoid
   # the extra memory usage of creating an anonymous function with the params in its context.
-  defp update_in_message(message, key, value, update_fun, props, nesting) do
+  defp update_in_message(message, key, value, update_fun, props, depth, max_depth) do
     current =
       case message do
         %_{^key => value} -> value
         %_{} -> nil
       end
 
-    Map.put(message, key, update_fun.(value, current, props, nesting))
+    Map.put(message, key, update_fun.(value, current, props, depth, max_depth))
   end
 end
