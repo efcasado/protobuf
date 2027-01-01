@@ -29,6 +29,10 @@ defmodule Protobuf.Decoder do
   @typep depth() :: non_neg_integer()
 
   @spec decode(binary(), module(), keyword()) :: term()
+  def decode(bin, module, []) when is_binary(bin) and is_atom(module) do
+    module.__decode_message__(bin, _depth = 0, @default_max_nesting_depth)
+  end
+
   def decode(bin, module, opts) when is_binary(bin) and is_atom(module) and is_list(opts) do
     max_nesting_depth = Keyword.get(opts, :max_nesting_depth, @default_max_nesting_depth)
     module.__decode_message__(bin, _depth = 0, max_nesting_depth)
