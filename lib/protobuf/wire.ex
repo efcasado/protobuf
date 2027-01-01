@@ -68,11 +68,16 @@ defmodule Protobuf.Wire do
   def encode_from_wire_type(wire_32bits(), bin) when is_binary(bin) and bit_size(bin) == 32,
     do: bin
 
+  # Two to three times as fast as String.valid?/1 for all but the shortest strings.
+  @doc false
+  @spec valid_utf8?(binary()) :: boolean()
+  def valid_utf8?(binary), do: is_binary(:unicode.characters_to_binary(binary))
+
   @spec encode(proto_type(), proto_value()) :: iodata()
   def encode(type, value)
 
   def encode(:string, binary) when is_binary(binary) do
-    unless String.valid?(binary) do
+    unless valid_utf8?(binary) do
       raise Protobuf.EncodeError,
         message: "invalid UTF-8 data for type string: #{inspect(binary)}"
     end
@@ -143,7 +148,7 @@ defmodule Protobuf.Wire do
   def decode(type, value)
 
   def decode(:string, binary) when is_binary(binary) do
-    unless String.valid?(binary) do
+    unless valid_utf8?(binary) do
       raise Protobuf.DecodeError,
         message: "invalid UTF-8 data for type string: #{inspect(binary)}"
     end
