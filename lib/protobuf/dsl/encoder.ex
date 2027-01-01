@@ -361,10 +361,16 @@ defmodule Protobuf.DSL.Encoder do
 
         {encoded, encoded_size} ->
           {io, size} = acc
-          prefix = Protobuf.Wire.Varint.encode(encoded_size)
 
-          {[io, unquote(key), prefix | encoded],
-           size + unquote(byte_size(key)) + byte_size(prefix) + encoded_size}
+          if encoded_size < 128 do
+            {[io, unquote(quoted_key(key)), encoded_size | encoded],
+             size + unquote(byte_size(key) + 1) + encoded_size}
+          else
+            prefix = Protobuf.Wire.Varint.encode(encoded_size)
+
+            {[io, unquote(key), prefix | encoded],
+             size + unquote(byte_size(key)) + byte_size(prefix) + encoded_size}
+          end
       end
     end
   end
@@ -553,11 +559,18 @@ defmodule Protobuf.DSL.Encoder do
     fast =
       quote do
         {io, size} = acc
-        length = byte_size(unquote(val))
-        prefix = Protobuf.Wire.Varint.encode(length)
 
-        {[io, unquote(fp.encoded_fnum), prefix | unquote(val)],
-         size + unquote(byte_size(fp.encoded_fnum)) + byte_size(prefix) + length}
+        case byte_size(unquote(val)) do
+          length when length < 128 ->
+            {[io, unquote(quoted_key(fp.encoded_fnum)), length | unquote(val)],
+             size + unquote(byte_size(fp.encoded_fnum) + 1) + length}
+
+          length ->
+            prefix = Protobuf.Wire.Varint.encode(length)
+
+            {[io, unquote(fp.encoded_fnum), prefix | unquote(val)],
+             size + unquote(byte_size(fp.encoded_fnum)) + byte_size(prefix) + length}
+        end
       end
 
     fast =
@@ -669,11 +682,21 @@ defmodule Protobuf.DSL.Encoder do
   defp quoted_varint_emit(%FieldProps{encoded_fnum: key}, number) do
     quote do
       {io, size} = acc
-      encoded = Protobuf.Wire.Varint.encode(unquote(number))
 
-      {[io, unquote(key) | encoded], size + unquote(byte_size(key)) + byte_size(encoded)}
+      case unquote(number) do
+        number when number in 0..127 ->
+          {[io, unquote(quoted_key(key)), number], size + unquote(byte_size(key) + 1)}
+
+        number ->
+          encoded = Protobuf.Wire.Varint.encode(number)
+          {[io, unquote(key) | encoded], size + unquote(byte_size(key)) + byte_size(encoded)}
+      end
     end
   end
+
+  # A byte in iodata is cheaper than a binary that holds one.
+  defp quoted_key(<<byte>>), do: byte
+  defp quoted_key(key), do: key
 
   defp quoted_binary_emit(%FieldProps{encoded_fnum: key}, binary) do
     quote do
